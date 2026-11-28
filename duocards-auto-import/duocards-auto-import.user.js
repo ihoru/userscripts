@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DuoCards Auto Import
 // @namespace    ihoru/userscripts
-// @version      1.1.2
+// @version      1.1.3
 // @license      MIT
 // @author       Igor Polyakov (https://github.com/ihoru)
 // @description  Save loaded import cards automatically and reset duplicate progress.
@@ -17,9 +17,14 @@
 
 (function () {
   'use strict';
-  const VERSION = '1.1.2';
+  const VERSION = '1.1.3';
 
   const SUPPORT_URL = 'https://github.com/ihoru/userscripts/issues/new?template=bug_report.yml';
+  const SET_PATH = /^\/library\/s\/[^/]+\/?$/;
+  function isLibraryEditor(pathname) {
+    return pathname.replace(/\/$/, '') === '/library/edit' || SET_PATH.test(pathname);
+  }
+
   function bugReportURL(info = {}, agent = '', pathname = '') {
     // Include only diagnostic fields, never vocabulary, logs, queries or IDs.
     const browsers = [ ['Edge', /Edg\/([\d.]+)/], ['Opera', /OPR\/([\d.]+)/],
@@ -31,7 +36,9 @@
     const url = new URL(SUPPORT_URL);
     url.searchParams.set('script', `DuoCards Auto Import ${VERSION}`);
     url.searchParams.set('environment', `${browser}; ${manager}`);
-    const safePath = ['/main/card', '/library/edit'].includes(pathname) ? pathname : '/[path omitted]';
+    const path = pathname.replace(/\/$/, '');
+    const safePath = SET_PATH.test(pathname) ? '/library/s/[set omitted]' :
+      ['/main/card', '/library/edit'].includes(path) ? path : '/[path omitted]';
     url.searchParams.set('page', `app.duocards.com${safePath}`);
     return url.href;
   }
@@ -297,13 +304,14 @@
     notificationState = { blocker };
   }
   function read() {
-    const supported = ['/main/card', '/library/edit'].includes(location.pathname.replace(/\/$/, ''));
+    const pathname = location.pathname;
+    const supported = pathname.replace(/\/$/, '') === '/main/card' || isLibraryEditor(pathname);
     if (!supported) { form = null; return { active: false, supported: false }; }
     const save = Array.from(document.querySelectorAll('#addCard')).find(visible);
     form = save?.closest('form');
     if (!visible(form)) return { active: false, supported: true };
     captureNotifications();
-    const importing = form.querySelector('[class*="CardForm__Importing"]');
+    const importing = Array.from(form.querySelectorAll('[class*="CardForm__Importing"]')).find(visible);
     const match = importing?.textContent.match(/Import\s*(\d+)\s*\/\s*(\d+)/);
     const front = form.querySelector('input[name="front"]')?.value.trim() || '';
     const back = form.querySelector('input[name="back"]')?.value.trim() || '';
@@ -328,7 +336,7 @@
   // this known acknowledgement while our own library Save is pending.
   const nativeAlert = window.alert;
   window.alert = function (message) {
-    if (message === "That's already in the set." && location.pathname === '/library/edit') {
+    if (message === "That's already in the set." && isLibraryEditor(location.pathname)) {
       try {
         if (controller.alreadyInSet(read(), performance.now())) { schedule(); return; }
       } catch { /* Preserve the native alert if inspection fails. */ }

@@ -58,6 +58,7 @@ document.querySelector('#reset').onclick = () => {
 };
 document.querySelector('#skip').onclick = () => { events.skips++; report(); index++; fill(); };
 fill(); report();
+if (settings.has('edit-card')) counter.hidden = true;
 if (settings.has('delay')) {
   hint.value = ''; img.removeAttribute('src');
   setTimeout(() => { img.src = picture; }, 1000);

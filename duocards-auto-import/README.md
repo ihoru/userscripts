@@ -4,7 +4,7 @@ Author: [Igor Polyakov](https://github.com/ihoru). Licensed under [MIT](../LICEN
 
 [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/ihoru/userscripts/issues/new?template=bug_report.yml)
 
-Automatically processes mass imports on the main card screen (`/main/card`) and inside the book/library editor (`/library/edit`). Ordinary card editing stays manual.
+Automatically processes mass imports on the main card screen (`/main/card`), in the book/library editor (`/library/edit`), and when editing an existing set (`/library/s/<set-slug>`). Ordinary card editing stays manual.
 
 ## Install without copying code
 
