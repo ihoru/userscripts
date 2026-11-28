@@ -1,5 +1,9 @@
 # DuoCards Auto Import changelog
 
+## 1.1.3 — 2026-11-28
+
+- Support bulk imports and already-in-set duplicates when editing an existing library set.
+
 ## 1.1.2 — 2026-09-09
 
 - Handle the native “That's already in the set.” alert during automatic library saves without blocking the import.

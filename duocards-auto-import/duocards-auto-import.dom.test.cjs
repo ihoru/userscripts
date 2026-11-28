@@ -18,16 +18,18 @@ function page(pathname, importing = true, notice = 'editor') {
     ...extra,
   });
   const save = node({ disabled: false, closest: () => form, click: () => clicks++ });
+  const counter = importing ? node({ textContent: 'Import 2 / 3' }) : null;
   const form = node({
     querySelector: selector => ({
-      '[class*="CardForm__Importing"]': importing ? node({ textContent: 'Import 2 / 3' }) : null,
       'input[name="front"]': { value: 'word' },
       'input[name="back"]': { value: 'translation' },
       'textarea[name="hint"]': { value: 'An example.' },
     })[selector] || null,
-    querySelectorAll: selector => selector === '[class*="CardImgPicker__ImgWrap"] img'
-      ? [node({ complete: true, naturalWidth: 150, currentSrc: 'image.svg' })]
-      : selector === 'button' ? [save] : [],
+    querySelectorAll: selector => ({
+      '[class*="CardForm__Importing"]': counter ? [counter] : [],
+      '[class*="CardImgPicker__ImgWrap"] img': [node({ complete: true, naturalWidth: 150, currentSrc: 'image.svg' })],
+      button: [save],
+    })[selector] || [],
   });
   const document = {
     body: node({ append: element => elements.set(element.id, element) }),
@@ -59,8 +61,14 @@ test('full script saves a ready library-editor import', () => {
 test('full script still saves a main-card import', () => {
   assert.equal(page('/main/card').clicks, 1);
 });
+test('full script saves imports into existing library sets', () => {
+  assert.equal(page('/library/s/example-set').clicks, 1);
+  assert.equal(page('/library/s/example-set/').clicks, 1);
+});
 test('ordinary library editing and unrelated routes stay manual', () => {
   assert.equal(page('/library/edit', false).clicks, 0);
+  assert.equal(page('/library/s/example-set', false).clicks, 0);
+  assert.equal(page('/library/s/example-set/other', true).clicks, 0);
   assert.equal(page('/library', true).clicks, 0);
 });
 
