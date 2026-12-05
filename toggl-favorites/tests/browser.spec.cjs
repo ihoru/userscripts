@@ -61,7 +61,10 @@ async function fixture(context, { history, current = null, favorites = [], failA
       if (mutations && req.method === 'POST' && /\/workspaces\/\d+\/time_entries$/.test(url.pathname))
         return respond({ id: 8765 }, mutations.createStatus ?? 200);
       if (req.method !== 'GET') throw Error('Mutation is not expected in this fixture');
-      if (url.pathname.endsWith('/me/time_entries/current')) return respond(current);
+      if (url.pathname.endsWith('/me/time_entries/current')) {
+        if (mutations?.currentDelay) return setTimeout(() => respond(current), mutations.currentDelay);
+        return respond(current);
+      }
       if (url.pathname.endsWith('/me/time_entries')) {
         historyCalls++;
         if (malformed) return respond({ unexpected: [] });
@@ -114,7 +117,7 @@ function assertPacing(req) {
 
 test('version and favicon metadata preserve script identity and storage key', () => {
   const source = fs.readFileSync(SOURCE, 'utf8');
-  assert.match(source, /@version\s+0\.3\.1/);
+  assert.match(source, /@version\s+0\.3\.2/);
   assert.match(source, /@icon\s+https:\/\/track\.toggl\.com\/favicon\.ico/);
   assert.match(source, /@namespace\s+local\.toggl\.favorites/);
   assert.match(source, /toggl-local-favorites-v1/);
@@ -452,7 +455,7 @@ test('hamburger contains only requested actions and secure report draft prefill'
   const url = new URL(await report.getAttribute('href'));
   assert.equal(url.origin + url.pathname, 'https://github.com/ihoru/userscripts/issues/new');
   assert.equal(url.searchParams.get('template'), 'bug_report.yml');
-  assert.equal(url.searchParams.get('script'), 'Toggl Track — Local Favorites 0.3.1');
+  assert.equal(url.searchParams.get('script'), 'Toggl Track — Local Favorites 0.3.2');
   assert.match(url.searchParams.get('environment'), /Chrome [\d.]+; Tampermonkey 5\.5/);
   assert.equal(url.searchParams.get('page'), 'track.toggl.com/timer');
   assert.ok(!url.href.includes('secret') && !url.href.includes('private-fragment') && !url.href.includes('test-only-token'));
@@ -541,4 +544,76 @@ test('duplicate injection does not create an extra panel, layout or keyboard lis
   assert.ok(await page.locator('#toggl-local-favorites-panel').isHidden());
   await page.keyboard.press('f');
   assert.ok(await page.locator('#toggl-local-favorites-panel').isVisible());
+});
+
+test('a new favorite form cannot save a preset into another account after the account changes', async ({ context }) => {
+  const original = favorite('original', 'Existing A', 1, '#a72e36');
+  const other = favorite('other', 'Existing B', 2, '#fcf4bc');
+  const page = await fixture(context, { history: [], favorites: [original] });
+  await selectMenu(page, 'New favorite'); await page.clock.runFor(1500);
+  await page.getByLabel('Description', { exact: true }).fill('Account A draft');
+  const switched = { token: 'another-test-token', account: '99', lists: { 42: [original], 99: [other] } };
+  await page.evaluate(value => { window.mockStorage = value; }, switched);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.mockStorage), switched, 'neither account list may be changed');
+  assert.match(await page.locator('.status').textContent(), /Account changed in another tab/);
+  assert.equal(await page.locator('form.editor').count(), 1);
+});
+
+test('saving an existing favorite rejects a token change for the same account', async ({ context }) => {
+  const original = favorite('original', 'Existing A', 1, '#a72e36');
+  const page = await fixture(context, { history: [], favorites: [original] });
+  await selectMenu(page, 'Edit list');
+  await page.getByRole('button', { name: 'Edit Existing A' }).click();
+  await page.clock.runFor(1500);
+  await page.getByLabel('Description', { exact: true }).fill('Old token draft');
+  const switched = { token: 'new-test-token', account: '42', lists: { 42: [original] } };
+  await page.evaluate(value => { window.mockStorage = value; }, switched);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.mockStorage), switched);
+  assert.match(await page.locator('.status').textContent(), /Account changed in another tab/);
+});
+
+for (const returnToTimer of [false, true]) {
+  test('timer start completes without reloading ' + (returnToTimer ? 'a new Timer visit' : 'another Toggl page'), async ({ context }) => {
+    const page = await fixture(context, { history: [], favorites: [favorite('a', 'Alpha', 1, '#a72e36')], mutations: { currentDelay: 3000 } });
+    await page.evaluate(() => { window.sameDocument = 'retained'; });
+    await page.getByRole('button', { name: 'Start Alpha' }).click();
+    await page.evaluate(() => history.pushState({}, '', '/reports'));
+    await page.clock.runFor(600);
+    if (returnToTimer) {
+      await page.evaluate(() => history.pushState({}, '', '/timer'));
+      await page.clock.runFor(600);
+    }
+    await page.clock.runFor(4000);
+    const log = await page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-requests')));
+    assert.deepEqual(log.map(r => r.method), ['GET', 'POST'], 'explicit timer start must finish');
+    assert.equal(new URL(page.url()).pathname, returnToTimer ? '/timer' : '/reports');
+    assert.equal(await page.evaluate(() => window.sameDocument), 'retained', 'completion must not reload a different page or newer Timer visit');
+    if (returnToTimer) assert.match(await page.locator('.status').textContent(), /Timer started/);
+  });
+}
+
+test('fast SPA round trip before the polling interval still invalidates the original Timer visit', async ({ context }) => {
+  const page = await fixture(context, { history: [], favorites: [favorite('a', 'Alpha', 1, '#a72e36')], mutations: { currentDelay: 2500 } });
+  await page.evaluate(() => { window.sameDocument = true; });
+  await page.getByRole('button', { name: 'Start Alpha' }).click();
+  await page.evaluate(() => { history.pushState({}, '', '/reports'); history.pushState({}, '', '/timer'); });
+  await page.clock.runFor(3500);
+  assert.equal(await page.evaluate(() => window.sameDocument), true);
+  assert.deepEqual((await requests(page)).map(r => r.method), ['GET', 'POST']);
+  assert.match(await page.locator('.status').textContent(), /Timer started/);
+});
+
+test('an account switch during a pending start cannot redirect requests or mutate either account', async ({ context }) => {
+  const page = await fixture(context, { history: [], favorites: [favorite('a', 'Alpha', 1, '#a72e36')], mutations: { currentDelay: 2500 },
+    current: entry(13, NOW - 1000, 'Different timer', { duration: -1 }) });
+  await page.getByRole('button', { name: 'Start Alpha' }).click();
+  await page.evaluate(() => {
+    window.mockStorage = { token: 'new-test-token', account: '99', lists: { ...window.mockStorage.lists, 99: [] } };
+  });
+  await page.clock.runFor(3500);
+  assert.deepEqual((await requests(page)).map(r => r.method), ['GET']);
+  assert.match(await page.locator('.status').textContent(), /Account changed in another tab/);
+  assert.equal(await page.locator('.status.error').count(), 1);
 });

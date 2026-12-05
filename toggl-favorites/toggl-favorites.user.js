@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Toggl Track — Local Favorites
 // @namespace    local.toggl.favorites
-// @version      0.3.1
+// @version      0.3.2
 // @license      MIT
 // @author       Igor Polyakov (https://github.com/ihoru)
 // @icon         https://track.toggl.com/favicon.ico
@@ -22,7 +22,7 @@
 
 (() => {
   'use strict';
-  const VERSION = '0.3.1';
+  const VERSION = '0.3.2';
   const SUPPORT_URL = 'https://github.com/ihoru/userscripts/issues/new?template=bug_report.yml';
   const BASE = 'https://api.track.toggl.com/api/v9';
   const KEY = 'toggl-local-favorites-v1';
@@ -274,10 +274,13 @@
     refreshState();
     f = items().find(x => x.id === f.id);
     if (!f) { render(); return; }
+    const { token, account } = state;
+    const visit = host;
     await run(async () => {
       let stopped = false;
       try {
-        const response = await request('GET', '/me/time_entries/current');
+        const response = await request('GET', '/me/time_entries/current', undefined, token);
+        assertAccount(token, account);
         const current = response?.data ?? response;
         if (current?.id && current.duration < 0 && signature(current, catalog || {}) === signature(f, catalog || {})) {
           notify('This timer is already running.'); return;
@@ -285,14 +288,20 @@
         if (current?.id) {
           const workspace = id(wid(current));
           if (!workspace) throw new Error('Cannot identify the running timer workspace.');
-          try { await request('PATCH', `/workspaces/${workspace}/time_entries/${current.id}/stop`); }
+          try { await request('PATCH', `/workspaces/${workspace}/time_entries/${current.id}/stop`, undefined, token); }
           catch (e) { if (e.status !== 409) throw e; }
           stopped = true;
         }
-        const created = await request('POST', `/workspaces/${f.workspace_id}/time_entries`, payload(f));
+        assertAccount(token, account);
+        const created = await request('POST', `/workspaces/${f.workspace_id}/time_entries`, payload(f), token);
         if (!(created?.data ?? created)?.id) throw new Error('Could not confirm the new time entry.');
-        notify('Timer started. Refreshing Toggl…');
-        location.reload();
+        // The explicit start can finish after SPA navigation, but do not reload
+        // a different page, a later Timer visit, or another connected account.
+        const latest = read();
+        if (onTimer() && host === visit && visit?.isConnected && latest.token === token && latest.account === account) {
+          notify('Timer started. Refreshing Toggl…');
+          location.reload();
+        } else notify('Timer started. Toggl page was not reloaded.');
       } catch (e) {
         if (stopped) e.message += ' The previous timer was stopped; check the Toggl page before retrying.';
         throw e;
@@ -355,8 +364,8 @@
     });
   }
   function closeEditor() { editing = false; formArea.replaceChildren(); render(); }
-  function saveFavorite(f, existing) {
-    refreshState();
+  function saveFavorite(f, existing, token, account) {
+    assertAccount(token, account);
     if (!f.workspace_id) throw new Error('Choose a workspace.');
     const list = items();
     if (existing && !list.some(x => x.id === existing.id)) throw new Error('Favorite no longer exists.');
@@ -370,6 +379,8 @@
     select.value = selected == null ? '' : String(selected);
   }
   function openEditor(existing, data, seed = existing) {
+    // Bind the form to the account that provided its workspace/project catalog.
+    const { token, account } = state;
     editing = true; render(); formArea.replaceChildren();
     const f = seed || { workspace_id: data.default_workspace_id, description: '', billable: false, tag_ids: [], tags: [] };
     const form = el('form', null, 'editor');
@@ -421,7 +432,7 @@
         if (legacyTags.length && selectedTags.length) throw new Error('Some original tags are missing from the catalog. Re-import the entry or remove those legacy tags first.');
         saveFavorite({ id: existing?.id || uid(), workspace_id: id(workspace.value), workspace_name: ws.find(x => x.id === id(workspace.value))?.name || '',
           description: description.value, project_id: id(project.value), project_name: p?.name || '', project_color: id(project.value) ? color(p?.color) || (sameWorkspace && id(project.value) === id(f.project_id) ? color(f.project_color) : '') : '',
-          task_id: id(task.value), task_name: t?.name || '', billable: billable.checked, tag_ids: selectedTags, tags: legacyTags }, existing);
+          task_id: id(task.value), task_name: t?.name || '', billable: billable.checked, tag_ids: selectedTags, tags: legacyTags }, existing, token, account);
       } catch (e) { notify(e.message, true); }
     });
     formArea.append(form); description.focus();
@@ -750,6 +761,9 @@
     refreshState(); const f = items()[Number(e.key)]; if (!state.token || !f) return;
     e.preventDefault(); e.stopImmediatePropagation(); start(f);
   }, true);
-  // SPA navigation and DOM replacement, without API polling.
+  // Track SPA visits promptly where supported, with polling for other browsers
+  // and DOM replacement. No background API polling.
+  window.navigation?.addEventListener('currententrychange', mount);
+  window.addEventListener('popstate', mount);
   setInterval(mount, 500); mount();
 })();
