@@ -1,5 +1,5 @@
 // Run with: npm run test:browser -- toggl-favorites/tests/browser.spec.cjs
-const { test } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -388,12 +388,17 @@ test('drag the panel boundary, persist the width separately, restore it on reloa
   const app = await page.locator('#root').boundingBox();
   assert.ok(Math.abs(app.x + app.width - (await panel.boundingBox()).x) <= 1, 'native app and panel are adjacent, not overlapping');
   await page.setViewportSize({ width: 1000, height: 900 });
-  await page.clock.runFor(1000);
-  assert.equal((await panel.boundingBox()).width, 520);
+  // Chromium dispatches resize asynchronously; the fixture's clock is paused.
+  await expect.poll(async () => {
+    await page.clock.runFor(100);
+    return (await panel.boundingBox()).width;
+  }).toBe(520);
   assert.equal(await page.evaluate(() => window.mockWidths['toggl-local-favorites-panel-width']), 570, 'window resize does not overwrite preference');
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.clock.runFor(1000);
-  assert.equal((await panel.boundingBox()).width, 570);
+  await expect.poll(async () => {
+    await page.clock.runFor(100);
+    return (await panel.boundingBox()).width;
+  }).toBe(570);
   // Simulate a new document with the persisted GM value.
   const newPage = await fixture(context, { history: [], favorites, panelWidth: await page.evaluate(() => window.mockWidths['toggl-local-favorites-panel-width']) });
   assert.equal((await newPage.locator('#toggl-local-favorites-panel').boundingBox()).width, 570);
