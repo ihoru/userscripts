@@ -59,6 +59,16 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stable public URL'):
             validate(self.root, self.base)
 
+    def test_repeatable_grant_directives_pass(self):
+        self.edit('1.0.0', '1.0.1')
+        self.edit('// @license MIT', '// @license MIT\n// @grant GM_getValue\n// @grant GM_setValue')
+        validate(self.root, self.base)
+
+    def test_duplicate_scalar_metadata_fails(self):
+        self.edit('// @version 1.0.0', '// @version 1.0.0\n// @version 1.0.1')
+        with self.assertRaisesRegex(ValueError, 'Duplicate @version'):
+            validate(self.root, self.base)
+
     def test_missing_metadata_fails(self):
         self.edit('// @author Author', '')
         with self.assertRaisesRegex(ValueError, 'Missing @author'):

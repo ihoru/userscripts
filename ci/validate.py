@@ -19,7 +19,7 @@ def metadata(source):
         raise ValueError('Missing userscript metadata block')
     result = {}
     for key, value in re.findall(r'^//\s+@(\w+)\s+(.+)$', block[1], re.M):
-        if key in result and key != 'match':
+        if key in result and key not in ('match', 'grant'):
             raise ValueError(f'Duplicate @{key}')
         result[key] = value.strip()
     for key in ('name', 'namespace', 'version', 'author', 'description', 'match', 'updateURL', 'downloadURL', 'license'):
